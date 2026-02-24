@@ -7,6 +7,7 @@ import {
   TiltShiftFilter
 } from 'pixi-filters'
 import { CrossHatchBlendFilter } from './crosshatch-blend.js'
+import { DotsFilter } from './dots-filter.js'
 import { createLuminanceProbe } from './luminance-probe.js'
 
 /**
@@ -33,6 +34,15 @@ function buildFilter(config) {
         lineBlend: p.lineBlend ?? 1.0,
         bgBlend: p.bgBlend ?? 0.0,
         levels: p.levels ?? 8,
+        useVideoColor: p.useVideoColor ?? 0,
+        whiteBg: p.whiteBg ?? 0
+      })
+    case 'dots':
+      return new DotsFilter({
+        lineBlend: p.lineBlend ?? 1.0,
+        bgBlend: p.bgBlend ?? 0.0,
+        cellSize: p.cellSize ?? 8,
+        maxDot: p.maxDot ?? 0.9,
         useVideoColor: p.useVideoColor ?? 0,
         whiteBg: p.whiteBg ?? 0
       })
@@ -167,11 +177,11 @@ export async function createOverlay(video) {
   document.addEventListener('fullscreenchange', syncCanvas)
   document.addEventListener('webkitfullscreenchange', syncCanvas)
 
-  // --- Luminance probe for adaptive crosshatch range ---
+  // --- Luminance probe — shared by any filter that exposes lumMin/lumMax ---
   let lumProbe = null
   let probedLumMin = 0.0
   let probedLumMax = 1.732
-  let currentCrosshatchFilter = null
+  let adaptiveFilters = []
 
   // --- Public API ---
   function setFilters(filterConfigs) {
@@ -179,37 +189,34 @@ export async function createOverlay(video) {
     const active = enabledConfigs.map((c) => buildFilter(c)).filter(Boolean)
     sprite.filters = active.length ? active : []
 
-    // Track the active crosshatch filter instance so the probe can update it live
-    const crosshatchIdx = enabledConfigs.findIndex((c) => c.id === 'crosshatch')
-    currentCrosshatchFilter = crosshatchIdx >= 0 ? active[crosshatchIdx] : null
+    // Collect all active filter instances that support adaptive luminance range
+    adaptiveFilters = active.filter((f) => 'lumMin' in f)
 
-    if (currentCrosshatchFilter) {
-      // Apply the last probed range immediately to the newly built instance
-      currentCrosshatchFilter.lumMin = probedLumMin
-      currentCrosshatchFilter.lumMax = probedLumMax
+    // Apply the last probed range immediately to any newly built instances
+    adaptiveFilters.forEach((f) => { f.lumMin = probedLumMin; f.lumMax = probedLumMax })
 
-      // Start the probe if not already running
-      if (!lumProbe) {
-        lumProbe = createLuminanceProbe(video, 1000, (min, max) => {
-          probedLumMin = min
-          probedLumMax = max
-          if (currentCrosshatchFilter) {
-            currentCrosshatchFilter.lumMin = min
-            currentCrosshatchFilter.lumMax = max
-          }
-        })
-      }
-    } else {
-      // Stop the probe when crosshatch is not active
-      if (lumProbe) {
-        lumProbe.destroy()
-        lumProbe = null
-      }
+    // Start probe if any adaptive filter is active; stop it if none are
+    if (adaptiveFilters.length > 0 && !lumProbe) {
+      lumProbe = createLuminanceProbe(video, 1000, (min, max) => {
+        probedLumMin = min
+        probedLumMax = max
+        adaptiveFilters.forEach((f) => { f.lumMin = min; f.lumMax = max })
+      })
+    } else if (adaptiveFilters.length === 0 && lumProbe) {
+      lumProbe.destroy()
+      lumProbe = null
     }
   }
 
   function setVisible(v) {
     app.canvas.style.display = v ? '' : 'none'
+  }
+
+  function setBlackBg(v) {
+    // Clear to opaque 50% gray each frame so the real video can't bleed through
+    // filter gaps, without skewing the filter's luminance perception toward black.
+    app.renderer.background.color = 0x808080
+    app.renderer.background.alpha = v ? 1 : 0
   }
 
   function destroy() {
@@ -222,5 +229,5 @@ export async function createOverlay(video) {
     app.destroy(true)
   }
 
-  return { setFilters, setVisible, destroy }
+  return { setFilters, setVisible, setBlackBg, destroy }
 }

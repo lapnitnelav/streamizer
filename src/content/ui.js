@@ -47,6 +47,26 @@ const FILTER_DEFS = [
     ]
   },
   {
+    id: 'dots',
+    label: 'Dots',
+    params: [
+      { key: 'lineBlend', label: 'Dots', min: 0, max: 1, step: 0.05, default: 1.0 },
+      {
+        key: 'whiteBg', label: 'Background', type: 'radio',
+        options: [{ value: 0, label: 'Video' }, { value: 1, label: 'White' }],
+        default: 0
+      },
+      { key: 'bgBlend', label: 'Opacity', min: 0, max: 1, step: 0.05, default: 0.0, showWhen: { key: 'whiteBg', value: 0 } },
+      { key: 'cellSize', label: 'Cell size', min: 4, max: 24, step: 1, default: 8 },
+      { key: 'maxDot', label: 'Max dot', min: 0.1, max: 1.0, step: 0.05, default: 0.9 },
+      {
+        key: 'useVideoColor', label: 'Dot color', type: 'radio',
+        options: [{ value: 0, label: 'Black' }, { value: 1, label: 'Video' }],
+        default: 0
+      }
+    ]
+  },
+  {
     id: 'crosshatch-orig',
     label: 'Cross-Hatch (Original)',
     params: []
@@ -212,6 +232,18 @@ const CSS = `
   }
   .domain-exclude-row input[type=checkbox] { cursor: pointer; accent-color: #ff6b6b; }
   .domain-exclude-row.active { color: #ff6b6b; }
+  .black-bg-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    color: #888;
+    cursor: pointer;
+    user-select: none;
+    margin-bottom: 6px;
+  }
+  .black-bg-row input[type=checkbox] { cursor: pointer; accent-color: #e8e8e8; }
+  .black-bg-row.active { color: #e8e8e8; }
 `
 
 /**
@@ -219,7 +251,7 @@ const CSS = `
  * Loads saved settings for the current URL from chrome.storage.local.
  * onChange is called with the current filterConfigs array whenever anything changes.
  */
-export async function createUI(onChange, onExcludeChange) {
+export async function createUI(onChange, onExcludeChange, onBlackBgChange) {
   // --- Default items ---
   let items = FILTER_DEFS.map((def) => ({
     def,
@@ -228,7 +260,10 @@ export async function createUI(onChange, onExcludeChange) {
   }))
 
   // --- Load saved settings and domain exclusion state ---
-  const [saved, domainExcluded] = await Promise.all([loadSettings(), loadDomainExcluded()])
+  const [savedRaw, domainExcluded] = await Promise.all([loadSettings(), loadDomainExcluded()])
+  // Support both old format (plain array) and new format ({ filters, blackBg })
+  const saved = Array.isArray(savedRaw) ? savedRaw : savedRaw?.filters ?? null
+  let blackBg = Array.isArray(savedRaw) ? false : (savedRaw?.blackBg ?? false)
   if (saved) {
     const defMap = Object.fromEntries(FILTER_DEFS.map((d) => [d.id, d]))
     // Rebuild in saved order, merging saved params over defaults
@@ -261,11 +296,14 @@ export async function createUI(onChange, onExcludeChange) {
   function scheduleSave() {
     clearTimeout(saveTimer)
     saveTimer = setTimeout(() => {
-      saveSettings(items.map((item) => ({
-        id: item.def.id,
-        enabled: item.enabled,
-        params: { ...item.params }
-      })))
+      saveSettings({
+        filters: items.map((item) => ({
+          id: item.def.id,
+          enabled: item.enabled,
+          params: { ...item.params }
+        })),
+        blackBg
+      })
     }, 500)
   }
 
@@ -521,9 +559,27 @@ export async function createUI(onChange, onExcludeChange) {
     })
   }
 
-  // --- Panel footer: domain exclusion toggle ---
+  // --- Panel footer: black background + domain exclusion toggles ---
   const footer = document.createElement('div')
   footer.className = 'panel-footer'
+
+  // Black background toggle
+  const blackBgRow = document.createElement('label')
+  blackBgRow.className = 'black-bg-row' + (blackBg ? ' active' : '')
+
+  const blackBgCheck = document.createElement('input')
+  blackBgCheck.type = 'checkbox'
+  blackBgCheck.checked = blackBg
+  blackBgRow.appendChild(blackBgCheck)
+  blackBgRow.appendChild(Object.assign(document.createElement('span'), { textContent: 'Gray background (anti-ghosting)' }))
+  footer.appendChild(blackBgRow)
+
+  blackBgCheck.addEventListener('change', () => {
+    blackBg = blackBgCheck.checked
+    blackBgRow.classList.toggle('active', blackBg)
+    onBlackBgChange?.(blackBg)
+    scheduleSave()
+  })
 
   const excludeRow = document.createElement('label')
   excludeRow.className = 'domain-exclude-row' + (domainExcluded ? ' active' : '')
@@ -550,6 +606,7 @@ export async function createUI(onChange, onExcludeChange) {
   renderRows()
   // Emit immediately so overlay picks up any saved filter state
   emit()
+  onBlackBgChange?.(blackBg)
 
   function setVisible(v) {
     host.style.display = v ? '' : 'none'

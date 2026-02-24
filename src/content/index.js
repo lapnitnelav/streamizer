@@ -28,6 +28,9 @@ detectVideos(async (video) => {
       (excluded) => {
         domainExcluded = excluded
         applyState()
+      },
+      (blackBg) => {
+        overlayInstance.setBlackBg(blackBg)
       }
     )
 
