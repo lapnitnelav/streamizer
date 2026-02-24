@@ -1,0 +1,16 @@
+{
+  "name": "streamizer",
+  "version": "0.1.0",
+  "scripts": {
+    "build": "vite build",
+    "watch": "vite build --watch"
+  },
+  "dependencies": {
+    "pixi.js": "^8.13.2",
+    "hls.js": "^1.6.13",
+    "pixi-filters": "^6.1.5"
+  },
+  "devDependencies": {
+    "vite": "^6.0.0"
+  }
+}
