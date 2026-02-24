@@ -7,6 +7,7 @@ import {
   TiltShiftFilter
 } from 'pixi-filters'
 import { CrossHatchBlendFilter } from './crosshatch-blend.js'
+import { createLuminanceProbe } from './luminance-probe.js'
 
 /**
  * Builds a PIXI filter instance from a config object.
@@ -16,23 +17,40 @@ function buildFilter(config) {
   const p = config.params || {}
   switch (config.id) {
     case 'ascii':
-      return new AsciiFilter({ size: p.size ?? 8 })
+      return new AsciiFilter({
+        size: p.size ?? 8,
+        color: p.color ?? 0xffffff,
+        replaceColor: (p.replaceColor ?? 0) >= 0.5
+      })
     case 'bulge':
       return new BulgePinchFilter({
-        radius: p.radius ?? 300,
-        strength: p.strength ?? 0.5
+        center: { x: p.centerX ?? 0.5, y: p.centerY ?? 0.5 },
+        radius: p.radius ?? 100,
+        strength: p.strength ?? 1
       })
     case 'crosshatch':
-      return new CrossHatchBlendFilter({ lineBlend: p.lineBlend ?? 1.0, bgBlend: p.bgBlend ?? 0.0 })
+      return new CrossHatchBlendFilter({
+        lineBlend: p.lineBlend ?? 1.0,
+        bgBlend: p.bgBlend ?? 0.0,
+        levels: p.levels ?? 8,
+        useVideoColor: p.useVideoColor ?? 0,
+        whiteBg: p.whiteBg ?? 0
+      })
     case 'crosshatch-orig':
       return new CrossHatchFilter()
     case 'dropshadow':
       return new DropShadowFilter({
-        blur: p.blur ?? 4,
-        distance: p.distance ?? 10
+        offset: { x: p.offsetX ?? 4, y: p.offsetY ?? 4 },
+        blur: p.blur ?? 2,
+        alpha: p.alpha ?? 0.5
       })
     case 'tiltshift':
-      return new TiltShiftFilter({ gradientBlur: p.gradientBlur ?? 300 })
+      return new TiltShiftFilter({
+        blur: p.blur ?? 100,
+        gradientBlur: p.gradientBlur ?? 600,
+        start: { x: p.startX ?? 0, y: p.startY ?? 540 },
+        end: { x: p.endX ?? 1920, y: p.endY ?? 540 }
+      })
     case 'blur':
       return new PIXI.BlurFilter({ strength: p.strength ?? 8 })
     default:
@@ -149,16 +167,53 @@ export async function createOverlay(video) {
   document.addEventListener('fullscreenchange', syncCanvas)
   document.addEventListener('webkitfullscreenchange', syncCanvas)
 
+  // --- Luminance probe for adaptive crosshatch range ---
+  let lumProbe = null
+  let probedLumMin = 0.0
+  let probedLumMax = 1.732
+  let currentCrosshatchFilter = null
+
   // --- Public API ---
   function setFilters(filterConfigs) {
-    const active = filterConfigs
-      .filter((c) => c.enabled)
-      .map((c) => buildFilter(c))
-      .filter(Boolean)
+    const enabledConfigs = filterConfigs.filter((c) => c.enabled)
+    const active = enabledConfigs.map((c) => buildFilter(c)).filter(Boolean)
     sprite.filters = active.length ? active : []
+
+    // Track the active crosshatch filter instance so the probe can update it live
+    const crosshatchIdx = enabledConfigs.findIndex((c) => c.id === 'crosshatch')
+    currentCrosshatchFilter = crosshatchIdx >= 0 ? active[crosshatchIdx] : null
+
+    if (currentCrosshatchFilter) {
+      // Apply the last probed range immediately to the newly built instance
+      currentCrosshatchFilter.lumMin = probedLumMin
+      currentCrosshatchFilter.lumMax = probedLumMax
+
+      // Start the probe if not already running
+      if (!lumProbe) {
+        lumProbe = createLuminanceProbe(video, 1000, (min, max) => {
+          probedLumMin = min
+          probedLumMax = max
+          if (currentCrosshatchFilter) {
+            currentCrosshatchFilter.lumMin = min
+            currentCrosshatchFilter.lumMax = max
+          }
+        })
+      }
+    } else {
+      // Stop the probe when crosshatch is not active
+      if (lumProbe) {
+        lumProbe.destroy()
+        lumProbe = null
+      }
+    }
+  }
+
+  function setVisible(v) {
+    app.canvas.style.display = v ? '' : 'none'
   }
 
   function destroy() {
+    if (lumProbe) { lumProbe.destroy(); lumProbe = null }
     resizeObserver.disconnect()
     window.removeEventListener('scroll', syncCanvas)
     window.removeEventListener('resize', syncCanvas)
@@ -167,5 +222,5 @@ export async function createOverlay(video) {
     app.destroy(true)
   }
 
-  return { setFilters, destroy }
+  return { setFilters, setVisible, destroy }
 }
