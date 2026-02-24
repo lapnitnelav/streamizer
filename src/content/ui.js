@@ -1,4 +1,6 @@
-import { loadSettings, saveSettings, loadDomainExcluded, saveDomainExcluded } from './storage.js'
+import { loadSettings, saveSettings, loadDomainExcluded, saveDomainExcluded, loadRecipes, saveRecipes } from './storage.js'
+import CSS from './ui-panel.css?raw'
+import PALETTE_CSS from './ui-palette.css?raw'
 
 const FILTER_DEFS = [
   {
@@ -97,176 +99,151 @@ const FILTER_DEFS = [
     id: 'blur',
     label: 'Blur',
     params: [{ key: 'strength', label: 'Strength', min: 0, max: 20, step: 0.5, default: 8 }]
+  },
+  {
+    id: 'crossstitch',
+    label: 'Cross-Stitch',
+    params: [
+      { key: 'crossSize', label: 'Stitch Size', min: 6, max: 32, step: 1, default: 14 },
+      { key: 'lightStr', label: 'Strength', min: 0, max: 1, step: 0.05, default: 1.0 },
+      { key: 'vignette', label: 'Vignette', min: 0, max: 2, step: 0.1, default: 1.0 }
+    ]
   }
 ]
 
-const CSS = `
-  :host {
-    all: initial;
-    font-family: system-ui, sans-serif;
-    font-size: 13px;
-    color: #e8e8e8;
+
+/**
+ * Build all param control rows for one filter item.
+ * Returns a container div with the param rows appended.
+ * onParamChange() is called after each param update.
+ * idSuffix makes radio input IDs unique across views.
+ */
+function buildParamRows(item, onParamChange, idSuffix) {
+  const container = document.createElement('div')
+  const conditionalRows = new Map()
+
+  function refreshConditionals() {
+    item.def.params.forEach((p) => {
+      if (p.showWhen) {
+        const el = conditionalRows.get(p.key)
+        if (el) el.style.display = item.params[p.showWhen.key] === p.showWhen.value ? '' : 'none'
+      }
+    })
   }
-  #toggle-btn {
-    position: fixed;
-    bottom: 28px;
-    right: 28px;
-    z-index: 2147483647;
-    background: #1a1a2e;
-    color: #e8e8e8;
-    border: 1px solid #444;
-    border-radius: 6px;
-    padding: 6px 12px;
-    cursor: pointer;
-    font-size: 13px;
-    font-family: system-ui, sans-serif;
-  }
-  #toggle-btn:hover { background: #2a2a4e; }
-  #panel {
-    position: fixed;
-    bottom: 56px;
-    right: 20px;
-    z-index: 2147483647;
-    background: #1a1a2e;
-    border: 1px solid #444;
-    border-radius: 8px;
-    padding: 12px;
-    width: 240px;
-    max-height: 70vh;
-    overflow-y: auto;
-    display: none;
-  }
-  #panel.open { display: block; }
-  .filter-row {
-    margin-bottom: 10px;
-    border-radius: 4px;
-    transition: opacity 0.15s;
-  }
-  .filter-row.dragging { opacity: 0.35; }
-  .filter-row.drag-over { outline: 2px solid #a0a0ff; outline-offset: 1px; }
-  .panel-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin-bottom: 10px;
-    border-bottom: 1px solid #333;
-    padding-bottom: 6px;
-  }
-  .panel-header h3 {
-    margin: 0;
-    font-size: 14px;
-    color: #a0a0ff;
-    border: none;
-    padding: 0;
-  }
-  .drag-mode-btn {
-    background: none;
-    border: 1px solid #333;
-    border-radius: 3px;
-    color: #555;
-    cursor: pointer;
-    padding: 2px 6px;
-    font-size: 11px;
-    font-family: system-ui, sans-serif;
-    flex-shrink: 0;
-  }
-  .drag-mode-btn:hover { border-color: #666; color: #888; }
-  .drag-mode-btn.active { border-color: #a0a0ff; color: #a0a0ff; }
-  .filter-header {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-weight: bold;
-    margin-bottom: 4px;
-    cursor: default;
-    user-select: none;
-  }
-  .drag-active .filter-header { cursor: grab; }
-  .drag-active .filter-header:active { cursor: grabbing; }
-  .drag-grip {
-    color: #333;
-    font-size: 13px;
-    flex-shrink: 0;
-    transition: color 0.15s;
-  }
-  .drag-active .drag-grip { color: #777; }
-  .filter-header-left {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex: 1;
-  }
-  .filter-header input[type=checkbox] { cursor: pointer; }
-  .param-row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin-left: 20px;
-    margin-bottom: 2px;
-  }
-  .param-row label { min-width: 60px; color: #aaa; font-size: 11px; }
-  .param-row input[type=range] { flex: 1; cursor: pointer; }
-  .param-row span { min-width: 32px; text-align: right; font-size: 11px; color: #ccc; }
-  .radio-options { display: flex; align-items: center; gap: 8px; flex: 1; }
-  .radio-options input[type=radio] { cursor: pointer; accent-color: #a0a0ff; margin: 0; }
-  .radio-options label { min-width: unset; color: #ccc; cursor: pointer; }
-  .param-row input[type=color] {
-    width: 36px; height: 20px;
-    border: 1px solid #444; border-radius: 3px;
-    cursor: pointer; padding: 1px 2px;
-    background: #222;
-  }
-  .panel-footer {
-    margin-top: 10px;
-    padding-top: 8px;
-    border-top: 1px solid #333;
-  }
-  .domain-exclude-row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 11px;
-    color: #888;
-    cursor: pointer;
-    user-select: none;
-  }
-  .domain-exclude-row input[type=checkbox] { cursor: pointer; accent-color: #ff6b6b; }
-  .domain-exclude-row.active { color: #ff6b6b; }
-  .black-bg-row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 11px;
-    color: #888;
-    cursor: pointer;
-    user-select: none;
-    margin-bottom: 6px;
-  }
-  .black-bg-row input[type=checkbox] { cursor: pointer; accent-color: #e8e8e8; }
-  .black-bg-row.active { color: #e8e8e8; }
-`
+
+  item.def.params.forEach((param) => {
+    const type = param.type ?? 'range'
+    const paramRow = document.createElement('div')
+    paramRow.className = 'param-row'
+
+    if (type === 'range') {
+      const paramLabel = document.createElement('label')
+      paramLabel.textContent = param.label
+
+      const slider = document.createElement('input')
+      slider.type = 'range'
+      slider.min = param.min
+      slider.max = param.max
+      slider.step = param.step
+      slider.value = item.params[param.key]
+      slider.addEventListener('mousedown', (e) => e.stopPropagation())
+
+      const valueDisplay = document.createElement('span')
+      valueDisplay.textContent = item.params[param.key]
+
+      slider.addEventListener('input', () => {
+        const val = parseFloat(slider.value)
+        item.params[param.key] = val
+        valueDisplay.textContent = val
+        onParamChange()
+      })
+
+      paramRow.appendChild(paramLabel)
+      paramRow.appendChild(slider)
+      paramRow.appendChild(valueDisplay)
+
+    } else if (type === 'radio') {
+      const paramLabel = document.createElement('label')
+      paramLabel.textContent = param.label
+
+      const optionsDiv = document.createElement('div')
+      optionsDiv.className = 'radio-options'
+
+      param.options.forEach((opt) => {
+        const id = `${idSuffix}-${item.def.id}-${param.key}-${opt.value}`
+        const radio = document.createElement('input')
+        radio.type = 'radio'
+        radio.id = id
+        radio.name = `${idSuffix}-${item.def.id}-${param.key}`
+        radio.value = opt.value
+        radio.checked = item.params[param.key] === opt.value
+        radio.addEventListener('mousedown', (e) => e.stopPropagation())
+        radio.addEventListener('change', () => {
+          item.params[param.key] = opt.value
+          onParamChange()
+          refreshConditionals()
+        })
+
+        const optLabel = document.createElement('label')
+        optLabel.htmlFor = id
+        optLabel.textContent = opt.label
+
+        optionsDiv.appendChild(radio)
+        optionsDiv.appendChild(optLabel)
+      })
+
+      paramRow.appendChild(paramLabel)
+      paramRow.appendChild(optionsDiv)
+
+    } else if (type === 'color') {
+      const paramLabel = document.createElement('label')
+      paramLabel.textContent = param.label
+
+      const colorInput = document.createElement('input')
+      colorInput.type = 'color'
+      colorInput.value = item.params[param.key] ?? param.default
+      colorInput.addEventListener('mousedown', (e) => e.stopPropagation())
+      colorInput.addEventListener('input', () => {
+        item.params[param.key] = colorInput.value
+        onParamChange()
+      })
+
+      paramRow.appendChild(paramLabel)
+      paramRow.appendChild(colorInput)
+    }
+
+    if (param.showWhen) conditionalRows.set(param.key, paramRow)
+    container.appendChild(paramRow)
+  })
+
+  refreshConditionals()
+  return container
+}
 
 /**
  * Creates the Shadow DOM filter panel.
- * Loads saved settings for the current URL from chrome.storage.local.
- * onChange is called with the current filterConfigs array whenever anything changes.
+ * onChange(filterConfigs) — called whenever filters change.
+ * onExcludeChange(excluded) — called when domain exclusion changes.
+ * onBlackBgChange(blackBg) — called when gray background changes.
  */
 export async function createUI(onChange, onExcludeChange, onBlackBgChange) {
-  // --- Default items ---
+  // ── State ────────────────────────────────────────────────────────────────
   let items = FILTER_DEFS.map((def) => ({
     def,
     enabled: false,
     params: Object.fromEntries(def.params.map((p) => [p.key, p.default]))
   }))
 
-  // --- Load saved settings and domain exclusion state ---
-  const [savedRaw, domainExcluded] = await Promise.all([loadSettings(), loadDomainExcluded()])
-  // Support both old format (plain array) and new format ({ filters, blackBg })
+  const [savedRaw, domainExcluded, loadedRecipes] = await Promise.all([
+    loadSettings(), loadDomainExcluded(), loadRecipes()
+  ])
+  let recipes = loadedRecipes
+
   const saved = Array.isArray(savedRaw) ? savedRaw : savedRaw?.filters ?? null
   let blackBg = Array.isArray(savedRaw) ? false : (savedRaw?.blackBg ?? false)
+
   if (saved) {
     const defMap = Object.fromEntries(FILTER_DEFS.map((d) => [d.id, d]))
-    // Rebuild in saved order, merging saved params over defaults
     const reordered = saved
       .filter((s) => defMap[s.id])
       .map((s) => ({
@@ -277,46 +254,35 @@ export async function createUI(onChange, onExcludeChange, onBlackBgChange) {
           ...s.params
         }
       }))
-    // Append any filters added since settings were saved
     const savedIds = new Set(saved.map((s) => s.id))
     for (const def of FILTER_DEFS) {
       if (!savedIds.has(def.id)) {
-        reordered.push({
-          def,
-          enabled: false,
-          params: Object.fromEntries(def.params.map((p) => [p.key, p.default]))
-        })
+        reordered.push({ def, enabled: false, params: Object.fromEntries(def.params.map((p) => [p.key, p.default])) })
       }
     }
     items = reordered
   }
 
-  // --- Debounced save ---
+  const currentPageUrl = location.origin + location.pathname
+
+  // ── Save / emit ──────────────────────────────────────────────────────────
   let saveTimer = null
   function scheduleSave() {
     clearTimeout(saveTimer)
     saveTimer = setTimeout(() => {
       saveSettings({
-        filters: items.map((item) => ({
-          id: item.def.id,
-          enabled: item.enabled,
-          params: { ...item.params }
-        })),
+        filters: items.map((item) => ({ id: item.def.id, enabled: item.enabled, params: { ...item.params } })),
         blackBg
       })
     }, 500)
   }
 
   function emit() {
-    onChange(items.map((item) => ({
-      id: item.def.id,
-      enabled: item.enabled,
-      params: { ...item.params }
-    })))
+    onChange(items.map((item) => ({ id: item.def.id, enabled: item.enabled, params: { ...item.params } })))
     scheduleSave()
   }
 
-  // --- Shadow DOM host ---
+  // ── Main shadow DOM ───────────────────────────────────────────────────────
   const host = document.createElement('div')
   document.body.appendChild(host)
   const shadow = host.attachShadow({ mode: 'open' })
@@ -325,38 +291,382 @@ export async function createUI(onChange, onExcludeChange, onBlackBgChange) {
   style.textContent = CSS
   shadow.appendChild(style)
 
-  // --- Toggle button ---
   const toggleBtn = document.createElement('button')
   toggleBtn.id = 'toggle-btn'
   toggleBtn.textContent = '🎞 Streamizer'
   shadow.appendChild(toggleBtn)
 
-  // --- Panel ---
   const panel = document.createElement('div')
   panel.id = 'panel'
   shadow.appendChild(panel)
 
-  const panelHeader = document.createElement('div')
-  panelHeader.className = 'panel-header'
+  toggleBtn.addEventListener('click', () => panel.classList.toggle('open'))
 
-  const title = document.createElement('h3')
-  title.textContent = 'Filters'
+  // ── Filter Palette (second Shadow DOM host) ───────────────────────────────
+  const paletteHost = document.createElement('div')
+  document.body.appendChild(paletteHost)
+  const paletteShadow = paletteHost.attachShadow({ mode: 'open' })
+
+  const paletteStyle = document.createElement('style')
+  paletteStyle.textContent = PALETTE_CSS
+  paletteShadow.appendChild(paletteStyle)
+
+  const palettePanel = document.createElement('div')
+  palettePanel.id = 'palette-panel'
+  paletteShadow.appendChild(palettePanel)
+
+  const paletteHeader = document.createElement('div')
+  paletteHeader.className = 'palette-header'
+  const paletteTitle = document.createElement('span')
+  paletteTitle.className = 'palette-title'
+  paletteTitle.textContent = 'Filters'
+  const paletteCloseBtn = document.createElement('button')
+  paletteCloseBtn.className = 'palette-close-btn'
+  paletteCloseBtn.textContent = '×'
+  paletteCloseBtn.title = 'Close palette'
+  paletteHeader.appendChild(paletteTitle)
+  paletteHeader.appendChild(paletteCloseBtn)
+  palettePanel.appendChild(paletteHeader)
+
+  const paletteItems = document.createElement('div')
+  palettePanel.appendChild(paletteItems)
+
+  function renderPalette() {
+    paletteItems.innerHTML = ''
+    FILTER_DEFS.forEach((def) => {
+      const inRecipe = items.some((it) => it.def.id === def.id && it.enabled)
+      const row = document.createElement('div')
+      row.className = 'palette-item' + (inRecipe ? ' in-recipe' : '')
+      row.draggable = !inRecipe
+      row.title = inRecipe ? 'Already in recipe' : `Drag to add ${def.label}`
+
+      const grip = document.createElement('span')
+      grip.className = 'palette-grip'
+      grip.textContent = '≡'
+
+      const label = document.createElement('span')
+      label.textContent = def.label
+
+      row.appendChild(grip)
+      row.appendChild(label)
+
+      if (!inRecipe) {
+        row.addEventListener('dragstart', (e) => {
+          paletteDragId = def.id
+          e.dataTransfer.setData('text/plain', def.id)
+          e.dataTransfer.effectAllowed = 'copy'
+        })
+        row.addEventListener('dragend', () => { paletteDragId = null })
+      }
+
+      paletteItems.appendChild(row)
+    })
+  }
+
+  function showPalette() {
+    palettePanel.classList.add('open')
+    paletteHost.style.display = ''
+    renderPalette()
+  }
+
+  function hidePalette() {
+    palettePanel.classList.remove('open')
+  }
+
+  paletteCloseBtn.addEventListener('click', hidePalette)
+
+  // ── Fullscreen sync (both hosts) ─────────────────────────────────────────
+  function syncHosts() {
+    const fs = document.fullscreenElement || document.webkitFullscreenElement
+    if (fs) {
+      if (host.parentElement !== fs) fs.appendChild(host)
+      if (paletteHost.parentElement !== fs) fs.appendChild(paletteHost)
+    } else {
+      if (host.parentElement !== document.body) document.body.appendChild(host)
+      if (paletteHost.parentElement !== document.body) document.body.appendChild(paletteHost)
+    }
+  }
+  document.addEventListener('fullscreenchange', syncHosts)
+  document.addEventListener('webkitfullscreenchange', syncHosts)
+
+  // ══════════════════════════════════════════════════════════════════════════
+  //  VIEW: Filters
+  // ══════════════════════════════════════════════════════════════════════════
+  const filtersView = document.createElement('div')
+  filtersView.id = 'filters-view'
+  panel.appendChild(filtersView)
+
+  // Header
+  const filtersPanelHeader = document.createElement('div')
+  filtersPanelHeader.className = 'panel-header'
+
+  const filtersTitle = document.createElement('h3')
+  filtersTitle.textContent = 'Filters'
 
   const dragModeBtn = document.createElement('button')
-  dragModeBtn.className = 'drag-mode-btn'
+  dragModeBtn.className = 'header-btn'
   dragModeBtn.textContent = '⠿ Reorder'
   dragModeBtn.title = 'Toggle drag-to-reorder'
 
-  panelHeader.appendChild(title)
-  panelHeader.appendChild(dragModeBtn)
-  panel.appendChild(panelHeader)
+  const filtersAddBtn = document.createElement('button')
+  filtersAddBtn.className = 'header-btn'
+  filtersAddBtn.textContent = '🎛'
+  filtersAddBtn.title = 'Add filter'
 
+  const recipesNavBtn = document.createElement('button')
+  recipesNavBtn.className = 'header-btn'
+  recipesNavBtn.textContent = 'Recipes'
+
+  filtersPanelHeader.appendChild(filtersTitle)
+  filtersPanelHeader.appendChild(dragModeBtn)
+  filtersPanelHeader.appendChild(filtersAddBtn)
+  filtersPanelHeader.appendChild(recipesNavBtn)
+  filtersView.appendChild(filtersPanelHeader)
+
+  // Filter rows container
   const rowsContainer = document.createElement('div')
-  panel.appendChild(rowsContainer)
+  filtersView.appendChild(rowsContainer)
 
-  toggleBtn.addEventListener('click', () => panel.classList.toggle('open'))
+  // Body-level fallback drop target for palette drops between rows
+  rowsContainer.addEventListener('dragover', (e) => {
+    if (paletteDragId !== null) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' }
+  })
+  rowsContainer.addEventListener('drop', (e) => {
+    if (paletteDragId !== null) { e.preventDefault(); handlePaletteDrop(e, null) }
+  })
 
-  // --- Drag mode toggle ---
+  // Footer
+  const filtersFooter = document.createElement('div')
+  filtersFooter.className = 'panel-footer'
+
+  // Save-as-recipe row
+  const saveRecipeRow = document.createElement('div')
+  saveRecipeRow.className = 'save-recipe-row'
+
+  const saveRecipeInput = document.createElement('input')
+  saveRecipeInput.type = 'text'
+  saveRecipeInput.className = 'save-recipe-input'
+  saveRecipeInput.placeholder = 'Recipe name\u2026'
+
+  const saveRecipeGlobalLabel = document.createElement('label')
+  saveRecipeGlobalLabel.className = 'save-recipe-global'
+  const saveRecipeGlobalCheck = document.createElement('input')
+  saveRecipeGlobalCheck.type = 'checkbox'
+  saveRecipeGlobalLabel.appendChild(saveRecipeGlobalCheck)
+  saveRecipeGlobalLabel.appendChild(Object.assign(document.createElement('span'), { textContent: '\u2605' }))
+
+  const saveRecipeBtn = document.createElement('button')
+  saveRecipeBtn.className = 'save-recipe-btn'
+  saveRecipeBtn.textContent = 'Save'
+  saveRecipeBtn.title = 'Save as recipe'
+
+  saveRecipeRow.appendChild(saveRecipeInput)
+  saveRecipeRow.appendChild(saveRecipeGlobalLabel)
+  saveRecipeRow.appendChild(saveRecipeBtn)
+  filtersFooter.appendChild(saveRecipeRow)
+
+  // Gray background toggle
+  const blackBgRow = document.createElement('label')
+  blackBgRow.className = 'black-bg-row' + (blackBg ? ' active' : '')
+  const blackBgCheck = document.createElement('input')
+  blackBgCheck.type = 'checkbox'
+  blackBgCheck.checked = blackBg
+  blackBgRow.appendChild(blackBgCheck)
+  blackBgRow.appendChild(Object.assign(document.createElement('span'), { textContent: 'Gray background (anti-ghosting)' }))
+  filtersFooter.appendChild(blackBgRow)
+
+  blackBgCheck.addEventListener('change', () => {
+    blackBg = blackBgCheck.checked
+    blackBgRow.classList.toggle('active', blackBg)
+    onBlackBgChange?.(blackBg)
+    scheduleSave()
+  })
+
+  // Domain exclusion row
+  const excludeRow = document.createElement('label')
+  excludeRow.className = 'domain-exclude-row' + (domainExcluded ? ' active' : '')
+  const excludeCheck = document.createElement('input')
+  excludeCheck.type = 'checkbox'
+  excludeCheck.checked = domainExcluded
+  const excludeLabel = document.createElement('span')
+  excludeLabel.textContent = `Disable on ${location.hostname}`
+  excludeRow.appendChild(excludeCheck)
+  excludeRow.appendChild(excludeLabel)
+  filtersFooter.appendChild(excludeRow)
+
+  excludeCheck.addEventListener('change', () => {
+    const excluded = excludeCheck.checked
+    excludeRow.classList.toggle('active', excluded)
+    saveDomainExcluded(excluded)
+    onExcludeChange?.(excluded)
+  })
+
+  filtersView.appendChild(filtersFooter)
+
+  // ══════════════════════════════════════════════════════════════════════════
+  //  VIEW: Recipes list
+  // ══════════════════════════════════════════════════════════════════════════
+  const recipesView = document.createElement('div')
+  recipesView.id = 'recipes-view'
+  panel.appendChild(recipesView)
+
+  const recipesViewHeader = document.createElement('div')
+  recipesViewHeader.className = 'view-header'
+  const recipesBackBtn = document.createElement('button')
+  recipesBackBtn.className = 'view-back-btn'
+  recipesBackBtn.textContent = '←'
+  recipesBackBtn.title = 'Back to filters'
+  const recipesViewTitle = document.createElement('h3')
+  recipesViewTitle.className = 'view-title'
+  recipesViewTitle.textContent = 'Recipes'
+  recipesViewHeader.appendChild(recipesBackBtn)
+  recipesViewHeader.appendChild(recipesViewTitle)
+  recipesView.appendChild(recipesViewHeader)
+
+  const recipesBody = document.createElement('div')
+  recipesView.appendChild(recipesBody)
+
+  // ══════════════════════════════════════════════════════════════════════════
+  //  VIEW: Recipe Edit
+  // ══════════════════════════════════════════════════════════════════════════
+  const recipeEditView = document.createElement('div')
+  recipeEditView.id = 'recipe-edit-view'
+  panel.appendChild(recipeEditView)
+
+  const recipeEditHeader = document.createElement('div')
+  recipeEditHeader.className = 'recipe-edit-header'
+
+  const recipeEditBackBtn = document.createElement('button')
+  recipeEditBackBtn.className = 'view-back-btn'
+  recipeEditBackBtn.textContent = '←'
+  recipeEditBackBtn.title = 'Cancel'
+
+  const recipeEditNameInput = document.createElement('input')
+  recipeEditNameInput.type = 'text'
+  recipeEditNameInput.className = 'recipe-edit-name'
+  recipeEditNameInput.placeholder = 'Recipe name\u2026'
+
+  const recipeEditSaveBtn = document.createElement('button')
+  recipeEditSaveBtn.className = 'recipe-edit-save-btn'
+  recipeEditSaveBtn.textContent = '✓ Save'
+
+  const recipeEditPaletteBtn = document.createElement('button')
+  recipeEditPaletteBtn.className = 'header-btn'
+  recipeEditPaletteBtn.textContent = '🎛'
+  recipeEditPaletteBtn.title = 'Toggle filter palette'
+
+  recipeEditHeader.appendChild(recipeEditBackBtn)
+  recipeEditHeader.appendChild(recipeEditNameInput)
+  recipeEditHeader.appendChild(recipeEditSaveBtn)
+  recipeEditHeader.appendChild(recipeEditPaletteBtn)
+  recipeEditView.appendChild(recipeEditHeader)
+
+  const recipeEditBody = document.createElement('div')
+  recipeEditBody.className = 'recipe-edit-body'
+  recipeEditView.appendChild(recipeEditBody)
+
+  // Body-level fallback so palette drops in row gaps still land
+  recipeEditBody.addEventListener('dragover', (e) => {
+    if (!editDragSrc) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' }
+  })
+  recipeEditBody.addEventListener('drop', (e) => {
+    if (!editDragSrc) { e.preventDefault(); handlePaletteDrop(e, null) }
+  })
+
+  const recipeEditFooter = document.createElement('div')
+  recipeEditFooter.className = 'recipe-edit-footer'
+  const editBlackBgRow = document.createElement('label')
+  editBlackBgRow.className = 'black-bg-row'
+  const editBlackBgCheck = document.createElement('input')
+  editBlackBgCheck.type = 'checkbox'
+  editBlackBgRow.appendChild(editBlackBgCheck)
+  editBlackBgRow.appendChild(Object.assign(document.createElement('span'), { textContent: 'Gray background (anti-ghosting)' }))
+  recipeEditFooter.appendChild(editBlackBgRow)
+  recipeEditView.appendChild(recipeEditFooter)
+
+  editBlackBgCheck.addEventListener('change', () => {
+    blackBg = editBlackBgCheck.checked
+    editBlackBgRow.classList.toggle('active', blackBg)
+    onBlackBgChange?.(blackBg)
+    scheduleSave()
+  })
+
+  // ══════════════════════════════════════════════════════════════════════════
+  //  NAVIGATION state
+  // ══════════════════════════════════════════════════════════════════════════
+  let editSavedItems = null
+  let editSavedBlackBg = false
+  let editingRecipeIdx = -1  // -1 = new recipe
+  let editDragSrc = null     // item reference for reorder within edit view
+  let editDragModeEnabled = false
+  let paletteDragId = null   // filter id being dragged from palette
+
+  function showFiltersView() {
+    filtersView.style.display = ''
+    recipesView.classList.remove('open')
+    recipeEditView.classList.remove('open')
+    hidePalette()
+  }
+
+  function showRecipesView() {
+    filtersView.style.display = 'none'
+    recipesView.classList.add('open')
+    recipeEditView.classList.remove('open')
+    hidePalette()
+    renderRecipes()
+  }
+
+  function showRecipeEditView(recipeOrNull) {
+    // Backup current live session
+    editSavedItems = items.map((it) => ({ ...it, params: { ...it.params } }))
+    editSavedBlackBg = blackBg
+
+    if (recipeOrNull === null) {
+      // New recipe: start blank
+      editingRecipeIdx = -1
+      recipeEditNameInput.value = ''
+      items = FILTER_DEFS.map((def) => ({
+        def,
+        enabled: false,
+        params: Object.fromEntries(def.params.map((p) => [p.key, p.default]))
+      }))
+      blackBg = false
+    } else {
+      // Edit existing: load recipe into items
+      editingRecipeIdx = recipes.indexOf(recipeOrNull)
+      recipeEditNameInput.value = recipeOrNull.name ?? ''
+      items = restoreItemsFromFilters(recipeOrNull.filters ?? [])
+      blackBg = recipeOrNull.blackBg ?? false
+    }
+
+    editBlackBgCheck.checked = blackBg
+    editBlackBgRow.classList.toggle('active', blackBg)
+    onBlackBgChange?.(blackBg)
+
+    filtersView.style.display = 'none'
+    recipesView.classList.remove('open')
+    recipeEditView.classList.add('open')
+
+    renderEditRows()
+    emit()
+    renderPalette()
+    showPalette()
+  }
+
+  function cancelEdit() {
+    items = editSavedItems
+    blackBg = editSavedBlackBg
+    blackBgCheck.checked = blackBg
+    blackBgRow.classList.toggle('active', blackBg)
+    onBlackBgChange?.(blackBg)
+    renderRows()
+    emit()
+    showRecipesView()
+  }
+
+  // ══════════════════════════════════════════════════════════════════════════
+  //  Drag mode (Filters view)
+  // ══════════════════════════════════════════════════════════════════════════
   let dragModeEnabled = false
   dragModeBtn.addEventListener('click', () => {
     dragModeEnabled = !dragModeEnabled
@@ -367,64 +677,76 @@ export async function createUI(onChange, onExcludeChange, onBlackBgChange) {
     })
   })
 
-  // --- Fullscreen: move host into/out of the fullscreen element ---
-  function syncHost() {
-    const fs = document.fullscreenElement || document.webkitFullscreenElement
-    if (fs) {
-      if (host.parentElement !== fs) fs.appendChild(host)
-    } else {
-      if (host.parentElement !== document.body) document.body.appendChild(host)
-    }
-  }
-  document.addEventListener('fullscreenchange', syncHost)
-  document.addEventListener('webkitfullscreenchange', syncHost)
+  filtersAddBtn.addEventListener('click', () => {
+    if (palettePanel.classList.contains('open')) hidePalette()
+    else { renderPalette(); showPalette() }
+  })
 
-  // --- Drag state ---
-  let dragSrcIndex = null
+  // ══════════════════════════════════════════════════════════════════════════
+  //  RENDER: Filters view rows
+  // ══════════════════════════════════════════════════════════════════════════
 
   function renderRows() {
     rowsContainer.innerHTML = ''
+    const enabledItems = items.filter((it) => it.enabled)
 
-    items.forEach((item, i) => {
+    if (enabledItems.length === 0) {
+      const dropZone = document.createElement('div')
+      dropZone.className = 'recipe-edit-drop-zone'
+      dropZone.textContent = 'Click 🎛 to add a filter'
+      dropZone.addEventListener('dragover', (e) => {
+        e.preventDefault(); dropZone.classList.add('drag-over')
+      })
+      dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag-over'))
+      dropZone.addEventListener('drop', (e) => {
+        e.preventDefault(); dropZone.classList.remove('drag-over'); handlePaletteDrop(e, null)
+      })
+      rowsContainer.appendChild(dropZone)
+      return
+    }
+
+    let filtersDragSrc = null
+
+    enabledItems.forEach((item) => {
       const { def } = item
       const row = document.createElement('div')
       row.className = 'filter-row'
       row.draggable = dragModeEnabled
 
-      // --- Drag events ---
       row.addEventListener('dragstart', (e) => {
-        dragSrcIndex = i
+        filtersDragSrc = item
         e.dataTransfer.effectAllowed = 'move'
-        // Delay so browser captures ghost image before opacity drops
+        e.dataTransfer.setData('text/plain', '')
         setTimeout(() => row.classList.add('dragging'), 0)
       })
-
       row.addEventListener('dragend', () => {
         row.classList.remove('dragging')
         rowsContainer.querySelectorAll('.drag-over').forEach((el) => el.classList.remove('drag-over'))
-        dragSrcIndex = null
+        filtersDragSrc = null
       })
-
       row.addEventListener('dragover', (e) => {
         e.preventDefault()
-        e.dataTransfer.dropEffect = 'move'
-        if (dragSrcIndex !== null && dragSrcIndex !== i) {
+        e.stopPropagation()
+        if (filtersDragSrc && filtersDragSrc !== item) {
           rowsContainer.querySelectorAll('.drag-over').forEach((el) => el.classList.remove('drag-over'))
           row.classList.add('drag-over')
         }
       })
-
       row.addEventListener('drop', (e) => {
         e.preventDefault()
-        if (dragSrcIndex !== null && dragSrcIndex !== i) {
-          const moved = items.splice(dragSrcIndex, 1)[0]
-          items.splice(i, 0, moved)
+        e.stopPropagation()
+        row.classList.remove('drag-over')
+        if (filtersDragSrc && filtersDragSrc !== item) {
+          items.splice(items.indexOf(filtersDragSrc), 1)
+          items.splice(items.indexOf(item), 0, filtersDragSrc)
+          filtersDragSrc = null
           renderRows()
           emit()
+        } else if (!filtersDragSrc) {
+          handlePaletteDrop(e, item)
         }
       })
 
-      // --- Header: [⠿] [checkbox label] ---
       const header = document.createElement('div')
       header.className = 'filter-header'
 
@@ -433,183 +755,392 @@ export async function createUI(onChange, onExcludeChange, onBlackBgChange) {
       grip.textContent = '⠿'
       grip.title = 'Drag to reorder'
 
-      const left = document.createElement('div')
-      left.className = 'filter-header-left'
+      const lbl = document.createElement('span')
+      lbl.className = 'filter-label'
+      lbl.textContent = def.label
 
-      const checkbox = document.createElement('input')
-      checkbox.type = 'checkbox'
-      checkbox.checked = item.enabled
-      // Stop mousedown so clicking checkbox doesn't start a row drag
-      checkbox.addEventListener('mousedown', (e) => e.stopPropagation())
-      checkbox.addEventListener('change', () => {
-        item.enabled = checkbox.checked
+      const removeBtn = document.createElement('button')
+      removeBtn.className = 'edit-filter-remove'
+      removeBtn.textContent = '×'
+      removeBtn.title = 'Remove filter'
+      removeBtn.addEventListener('mousedown', (e) => e.stopPropagation())
+      removeBtn.addEventListener('click', () => {
+        item.enabled = false
+        renderRows()
+        renderPalette()
         emit()
       })
 
-      const lbl = document.createElement('label')
-      lbl.textContent = def.label
-
-      left.appendChild(checkbox)
-      left.appendChild(lbl)
       header.appendChild(grip)
-      header.appendChild(left)
+      header.appendChild(lbl)
+      header.appendChild(removeBtn)
       row.appendChild(header)
-
-      // --- Param controls ---
-      // conditionalRows tracks showWhen-gated elements for visibility refresh
-      const conditionalRows = new Map()
-
-      function refreshConditionals() {
-        def.params.forEach((p) => {
-          if (p.showWhen) {
-            const el = conditionalRows.get(p.key)
-            if (el) el.style.display = item.params[p.showWhen.key] === p.showWhen.value ? '' : 'none'
-          }
-        })
-      }
-
-      def.params.forEach((param) => {
-        const type = param.type ?? 'range'
-        const paramRow = document.createElement('div')
-        paramRow.className = 'param-row'
-
-        if (type === 'range') {
-          const paramLabel = document.createElement('label')
-          paramLabel.textContent = param.label
-
-          const slider = document.createElement('input')
-          slider.type = 'range'
-          slider.min = param.min
-          slider.max = param.max
-          slider.step = param.step
-          slider.value = item.params[param.key]
-          slider.addEventListener('mousedown', (e) => e.stopPropagation())
-
-          const valueDisplay = document.createElement('span')
-          valueDisplay.textContent = item.params[param.key]
-
-          slider.addEventListener('input', () => {
-            const val = parseFloat(slider.value)
-            item.params[param.key] = val
-            valueDisplay.textContent = val
-            emit()
-          })
-
-          paramRow.appendChild(paramLabel)
-          paramRow.appendChild(slider)
-          paramRow.appendChild(valueDisplay)
-
-        } else if (type === 'radio') {
-          const paramLabel = document.createElement('label')
-          paramLabel.textContent = param.label
-
-          const optionsDiv = document.createElement('div')
-          optionsDiv.className = 'radio-options'
-
-          param.options.forEach((opt) => {
-            const id = `${item.def.id}-${param.key}-${opt.value}`
-            const radio = document.createElement('input')
-            radio.type = 'radio'
-            radio.id = id
-            radio.name = `${item.def.id}-${param.key}`
-            radio.value = opt.value
-            radio.checked = item.params[param.key] === opt.value
-            radio.addEventListener('mousedown', (e) => e.stopPropagation())
-            radio.addEventListener('change', () => {
-              item.params[param.key] = opt.value
-              emit()
-              refreshConditionals()
-            })
-
-            const optLabel = document.createElement('label')
-            optLabel.htmlFor = id
-            optLabel.textContent = opt.label
-
-            optionsDiv.appendChild(radio)
-            optionsDiv.appendChild(optLabel)
-          })
-
-          paramRow.appendChild(paramLabel)
-          paramRow.appendChild(optionsDiv)
-
-        } else if (type === 'color') {
-          const paramLabel = document.createElement('label')
-          paramLabel.textContent = param.label
-
-          const colorInput = document.createElement('input')
-          colorInput.type = 'color'
-          colorInput.value = item.params[param.key] ?? param.default
-          colorInput.addEventListener('mousedown', (e) => e.stopPropagation())
-          colorInput.addEventListener('input', () => {
-            item.params[param.key] = colorInput.value
-            emit()
-          })
-
-          paramRow.appendChild(paramLabel)
-          paramRow.appendChild(colorInput)
-        }
-
-        if (param.showWhen) conditionalRows.set(param.key, paramRow)
-        row.appendChild(paramRow)
-      })
-
-      refreshConditionals()
-
+      row.appendChild(buildParamRows(item, () => emit(), 'fv'))
       rowsContainer.appendChild(row)
     })
+
+    // Drop zone at end for adding more filters
+    const endZone = document.createElement('div')
+    endZone.className = 'recipe-edit-drop-zone'
+    endZone.textContent = '+ Drop filter here'
+    endZone.addEventListener('dragover', (e) => {
+      if (!filtersDragSrc) { e.preventDefault(); endZone.classList.add('drag-over') }
+    })
+    endZone.addEventListener('dragleave', () => endZone.classList.remove('drag-over'))
+    endZone.addEventListener('drop', (e) => {
+      e.preventDefault(); endZone.classList.remove('drag-over')
+      if (!filtersDragSrc) handlePaletteDrop(e, null)
+    })
+    rowsContainer.appendChild(endZone)
   }
 
-  // --- Panel footer: black background + domain exclusion toggles ---
-  const footer = document.createElement('div')
-  footer.className = 'panel-footer'
+  // ══════════════════════════════════════════════════════════════════════════
+  //  RENDER: Recipes list
+  // ══════════════════════════════════════════════════════════════════════════
+  function renderRecipes() {
+    recipesBody.innerHTML = ''
+    const pageRecipes = recipes.filter((r) => r.url === currentPageUrl)
+    const globalRecipes = recipes.filter((r) => r.url === null)
 
-  // Black background toggle
-  const blackBgRow = document.createElement('label')
-  blackBgRow.className = 'black-bg-row' + (blackBg ? ' active' : '')
+    if (pageRecipes.length === 0 && globalRecipes.length === 0) {
+      recipesBody.appendChild(Object.assign(document.createElement('div'), {
+        className: 'recipes-empty',
+        textContent: 'No recipes yet. Save one from the Filters view.'
+      }))
+    }
 
-  const blackBgCheck = document.createElement('input')
-  blackBgCheck.type = 'checkbox'
-  blackBgCheck.checked = blackBg
-  blackBgRow.appendChild(blackBgCheck)
-  blackBgRow.appendChild(Object.assign(document.createElement('span'), { textContent: 'Gray background (anti-ghosting)' }))
-  footer.appendChild(blackBgRow)
+    function renderGroup(label, list) {
+      if (list.length === 0) return
+      const groupLabel = document.createElement('div')
+      groupLabel.className = 'recipes-group-label'
+      groupLabel.textContent = label
+      recipesBody.appendChild(groupLabel)
 
-  blackBgCheck.addEventListener('change', () => {
-    blackBg = blackBgCheck.checked
+      list.forEach((recipe) => {
+        const idx = recipes.indexOf(recipe)
+        const card = document.createElement('div')
+        card.className = 'recipe-card'
+
+        // Top row: name + actions
+        const top = document.createElement('div')
+        top.className = 'recipe-card-top'
+
+        const nameEl = document.createElement('span')
+        nameEl.className = 'recipe-card-name'
+        nameEl.textContent = recipe.name
+        nameEl.title = recipe.name
+
+        const actions = document.createElement('div')
+        actions.className = 'recipe-card-actions'
+
+        const applyBtn = document.createElement('button')
+        applyBtn.className = 'recipe-action-btn'
+        applyBtn.textContent = '▶'
+        applyBtn.title = 'Apply recipe'
+        applyBtn.addEventListener('click', () => applyRecipe(recipe))
+
+        const editBtn = document.createElement('button')
+        editBtn.className = 'recipe-action-btn'
+        editBtn.textContent = '✏'
+        editBtn.title = 'Edit recipe'
+        editBtn.addEventListener('click', () => showRecipeEditView(recipe))
+
+        const deleteBtn = document.createElement('button')
+        deleteBtn.className = 'recipe-action-btn delete'
+        deleteBtn.textContent = '×'
+        deleteBtn.title = 'Delete recipe'
+        deleteBtn.addEventListener('click', () => {
+          recipes.splice(idx, 1)
+          saveRecipes(recipes)
+          renderRecipes()
+        })
+
+        actions.appendChild(applyBtn)
+        actions.appendChild(editBtn)
+        if (recipe.url !== null) {
+          const promoteBtn = document.createElement('button')
+          promoteBtn.className = 'recipe-action-btn'
+          promoteBtn.textContent = '↑'
+          promoteBtn.title = 'Make global'
+          promoteBtn.addEventListener('click', () => {
+            recipes[idx] = { ...recipe, url: null }
+            saveRecipes(recipes)
+            renderRecipes()
+          })
+          actions.appendChild(promoteBtn)
+        }
+        actions.appendChild(deleteBtn)
+
+        top.appendChild(nameEl)
+        top.appendChild(actions)
+        card.appendChild(top)
+
+        // Chips: only enabled filters
+        const chips = document.createElement('div')
+        chips.className = 'recipe-chips'
+        const enabledFilters = (recipe.filters ?? []).filter((f) => f.enabled ?? true)
+        if (enabledFilters.length === 0) {
+          chips.appendChild(Object.assign(document.createElement('span'), {
+            className: 'recipe-no-filters',
+            textContent: 'no active filters'
+          }))
+        } else {
+          const defMap = Object.fromEntries(FILTER_DEFS.map((d) => [d.id, d]))
+          enabledFilters.forEach((f) => {
+            const def = defMap[f.id]
+            if (!def) return
+            const chip = document.createElement('span')
+            chip.className = 'recipe-chip'
+            chip.textContent = def.label
+            chips.appendChild(chip)
+          })
+        }
+        card.appendChild(chips)
+        recipesBody.appendChild(card)
+      })
+    }
+
+    renderGroup('This page', pageRecipes)
+    renderGroup('Global', globalRecipes)
+
+    // New recipe button
+    const newBtn = document.createElement('button')
+    newBtn.className = 'recipes-new-btn'
+    newBtn.textContent = '+ New Recipe'
+    newBtn.addEventListener('click', () => showRecipeEditView(null))
+    recipesBody.appendChild(newBtn)
+  }
+
+  // ══════════════════════════════════════════════════════════════════════════
+  //  RENDER: Recipe Edit rows
+  // ══════════════════════════════════════════════════════════════════════════
+  function renderEditRows() {
+    recipeEditBody.innerHTML = ''
+    const enabledItems = items.filter((it) => it.enabled)
+
+    if (enabledItems.length === 0) {
+      const dropZone = document.createElement('div')
+      dropZone.className = 'recipe-edit-drop-zone'
+      dropZone.textContent = 'Drag a filter here to add it'
+      dropZone.addEventListener('dragover', (e) => {
+        e.preventDefault()
+        dropZone.classList.add('drag-over')
+      })
+      dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag-over'))
+      dropZone.addEventListener('drop', (e) => {
+        e.preventDefault()
+        dropZone.classList.remove('drag-over')
+        handlePaletteDrop(e, null)
+      })
+      recipeEditBody.appendChild(dropZone)
+      return
+    }
+
+    enabledItems.forEach((item) => {
+      const row = document.createElement('div')
+      row.className = 'edit-filter-row'
+      row.draggable = true
+
+      row.addEventListener('dragstart', (e) => {
+        editDragSrc = item
+        e.dataTransfer.effectAllowed = 'move'
+        e.dataTransfer.setData('text/plain', '')  // needed for Firefox
+        setTimeout(() => row.classList.add('dragging'), 0)
+      })
+      row.addEventListener('dragend', () => {
+        row.classList.remove('dragging')
+        recipeEditBody.querySelectorAll('.drag-over').forEach((el) => el.classList.remove('drag-over'))
+        editDragSrc = null
+      })
+      row.addEventListener('dragover', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        if (editDragSrc && editDragSrc !== item) {
+          recipeEditBody.querySelectorAll('.drag-over').forEach((el) => el.classList.remove('drag-over'))
+          row.classList.add('drag-over')
+        }
+      })
+      row.addEventListener('drop', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        row.classList.remove('drag-over')
+        if (editDragSrc && editDragSrc !== item) {
+          // Reorder within items
+          const srcIdx = items.indexOf(editDragSrc)
+          const dstIdx = items.indexOf(item)
+          items.splice(srcIdx, 1)
+          items.splice(items.indexOf(item), 0, editDragSrc)
+          editDragSrc = null
+          renderEditRows()
+          emit()
+        } else if (!editDragSrc) {
+          // Palette drop onto existing row (insert before)
+          handlePaletteDrop(e, item)
+        }
+      })
+
+      const header = document.createElement('div')
+      header.className = 'edit-filter-header'
+
+      const grip = document.createElement('span')
+      grip.className = 'drag-grip'
+      grip.textContent = '⠿'
+
+      const lbl = document.createElement('span')
+      lbl.className = 'edit-filter-label'
+      lbl.textContent = item.def.label
+
+      const removeBtn = document.createElement('button')
+      removeBtn.className = 'edit-filter-remove'
+      removeBtn.textContent = '×'
+      removeBtn.title = 'Remove from recipe'
+      removeBtn.addEventListener('mousedown', (e) => e.stopPropagation())
+      removeBtn.addEventListener('click', () => {
+        item.enabled = false
+        renderEditRows()
+        renderPalette()
+        emit()
+      })
+
+      header.appendChild(grip)
+      header.appendChild(lbl)
+      header.appendChild(removeBtn)
+      row.appendChild(header)
+      row.appendChild(buildParamRows(item, () => emit(), 'ev'))
+      recipeEditBody.appendChild(row)
+    })
+
+    // Drop zone at the end for adding new filters
+    const endZone = document.createElement('div')
+    endZone.className = 'recipe-edit-drop-zone'
+    endZone.textContent = '+ Drop filter here'
+    endZone.addEventListener('dragover', (e) => {
+      if (!editDragSrc) { e.preventDefault(); endZone.classList.add('drag-over') }
+    })
+    endZone.addEventListener('dragleave', () => endZone.classList.remove('drag-over'))
+    endZone.addEventListener('drop', (e) => {
+      e.preventDefault()
+      endZone.classList.remove('drag-over')
+      if (!editDragSrc) handlePaletteDrop(e, null)
+    })
+    recipeEditBody.appendChild(endZone)
+  }
+
+  function handlePaletteDrop(e, beforeItem) {
+    const filterId = paletteDragId || e.dataTransfer.getData('text/plain')
+    paletteDragId = null
+    if (!filterId) return
+    const item = items.find((it) => it.def.id === filterId)
+    if (!item || item.enabled) return
+    item.enabled = true
+    item.params = Object.fromEntries(item.def.params.map((p) => [p.key, p.default]))
+    if (beforeItem) {
+      // Move item to just before beforeItem in the items array
+      items.splice(items.indexOf(item), 1)
+      items.splice(items.indexOf(beforeItem), 0, item)
+    }
+    if (recipeEditView.classList.contains('open')) renderEditRows()
+    else renderRows()
+    renderPalette()
+    emit()
+  }
+
+  // ══════════════════════════════════════════════════════════════════════════
+  //  Apply recipe (from Recipes list)
+  // ══════════════════════════════════════════════════════════════════════════
+  function applyRecipe(recipe) {
+    blackBg = recipe.blackBg ?? false
+    blackBgCheck.checked = blackBg
     blackBgRow.classList.toggle('active', blackBg)
     onBlackBgChange?.(blackBg)
+    items = restoreItemsFromFilters(recipe.filters ?? [])
+    renderRows()
+    emit()
+  }
+
+  function restoreItemsFromFilters(savedFilters) {
+    const defMap = Object.fromEntries(FILTER_DEFS.map((d) => [d.id, d]))
+    const reordered = savedFilters
+      .filter((s) => defMap[s.id])
+      .map((s) => ({
+        def: defMap[s.id],
+        enabled: s.enabled ?? true,  // new recipes omit 'enabled'; old ones may have it
+        params: { ...Object.fromEntries(defMap[s.id].params.map((p) => [p.key, p.default])), ...s.params }
+      }))
+    const savedIds = new Set(savedFilters.map((s) => s.id))
+    for (const def of FILTER_DEFS) {
+      if (!savedIds.has(def.id)) {
+        reordered.push({ def, enabled: false, params: Object.fromEntries(def.params.map((p) => [p.key, p.default])) })
+      }
+    }
+    return reordered
+  }
+
+  // ══════════════════════════════════════════════════════════════════════════
+  //  Event handlers
+  // ══════════════════════════════════════════════════════════════════════════
+  recipesNavBtn.addEventListener('click', showRecipesView)
+  recipesBackBtn.addEventListener('click', showFiltersView)
+  recipeEditBackBtn.addEventListener('click', cancelEdit)
+
+  recipeEditPaletteBtn.addEventListener('click', () => {
+    if (palettePanel.classList.contains('open')) hidePalette()
+    else showPalette()
+  })
+
+  recipeEditSaveBtn.addEventListener('click', () => {
+    const name = recipeEditNameInput.value.trim()
+    if (!name) { recipeEditNameInput.focus(); return }
+    const snapshot = {
+      name,
+      filters: items.filter((it) => it.enabled).map((it) => ({ id: it.def.id, params: { ...it.params } })),
+      blackBg,
+      url: editingRecipeIdx === -1 ? currentPageUrl : (recipes[editingRecipeIdx]?.url ?? currentPageUrl)
+    }
+    if (editingRecipeIdx === -1) {
+      recipes.push(snapshot)
+    } else {
+      recipes[editingRecipeIdx] = snapshot
+    }
+    saveRecipes(recipes)
     scheduleSave()
+    showRecipesView()
   })
 
-  const excludeRow = document.createElement('label')
-  excludeRow.className = 'domain-exclude-row' + (domainExcluded ? ' active' : '')
-
-  const excludeCheck = document.createElement('input')
-  excludeCheck.type = 'checkbox'
-  excludeCheck.checked = domainExcluded
-
-  const excludeLabel = document.createElement('span')
-  excludeLabel.textContent = `Disable on ${location.hostname}`
-
-  excludeRow.appendChild(excludeCheck)
-  excludeRow.appendChild(excludeLabel)
-  footer.appendChild(excludeRow)
-  panel.appendChild(footer)
-
-  excludeCheck.addEventListener('change', () => {
-    const excluded = excludeCheck.checked
-    excludeRow.classList.toggle('active', excluded)
-    saveDomainExcluded(excluded)
-    onExcludeChange?.(excluded)
+  // Save-as-recipe from Filters view
+  saveRecipeBtn.addEventListener('click', () => {
+    const name = saveRecipeInput.value.trim()
+    if (!name) return
+    recipes.push({
+      name,
+      filters: items.filter((it) => it.enabled).map((it) => ({ id: it.def.id, params: { ...it.params } })),
+      blackBg,
+      url: saveRecipeGlobalCheck.checked ? null : currentPageUrl
+    })
+    saveRecipes(recipes)
+    saveRecipeInput.value = ''
   })
 
+  saveRecipeInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') saveRecipeBtn.click()
+    e.stopPropagation()
+  })
+
+  recipeEditNameInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') recipeEditSaveBtn.click()
+    e.stopPropagation()
+  })
+
+  // ══════════════════════════════════════════════════════════════════════════
+  //  Init
+  // ══════════════════════════════════════════════════════════════════════════
   renderRows()
-  // Emit immediately so overlay picks up any saved filter state
   emit()
   onBlackBgChange?.(blackBg)
 
   function setVisible(v) {
     host.style.display = v ? '' : 'none'
+    if (!v) hidePalette()
   }
 
   return { setVisible }

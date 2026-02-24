@@ -8,6 +8,7 @@ import {
 } from 'pixi-filters'
 import { CrossHatchBlendFilter } from './crosshatch-blend.js'
 import { DotsFilter } from './dots-filter.js'
+import { CrossStitchFilter } from './crossstitch-filter.js'
 import { createLuminanceProbe } from './luminance-probe.js'
 
 /**
@@ -63,6 +64,12 @@ function buildFilter(config) {
       })
     case 'blur':
       return new PIXI.BlurFilter({ strength: p.strength ?? 8 })
+    case 'crossstitch':
+      return new CrossStitchFilter({
+        crossSize: p.crossSize ?? 14,
+        lightStr:  p.lightStr  ?? 1.0,
+        vignette:  p.vignette  ?? 1.0
+      })
     default:
       return null
   }

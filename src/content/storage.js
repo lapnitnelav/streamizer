@@ -31,3 +31,19 @@ export async function loadDomainExcluded() {
 export function saveDomainExcluded(excluded) {
   chrome.storage.local.set({ [domainKey()]: excluded })
 }
+
+// Recipes — global list of named presets.
+// Each entry: { name, filters, blackBg, url }
+//   url = null       → global recipe (shown on all pages)
+//   url = origin+path → URL-specific recipe
+
+const RECIPES_KEY = 'streamizer:recipes'
+
+export async function loadRecipes() {
+  const result = await chrome.storage.local.get(RECIPES_KEY)
+  return result[RECIPES_KEY] ?? []
+}
+
+export function saveRecipes(recipes) {
+  chrome.storage.local.set({ [RECIPES_KEY]: recipes })
+}
