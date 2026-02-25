@@ -108,6 +108,18 @@ const FILTER_DEFS = [
       { key: 'lightStr', label: 'Strength', min: 0, max: 1, step: 0.05, default: 1.0 },
       { key: 'vignette', label: 'Vignette', min: 0, max: 2, step: 0.1, default: 1.0 }
     ]
+  },
+  {
+    id: 'ballpoint',
+    label: 'Ballpoint',
+    params: [
+      { key: 'strength',  label: 'Strength',    min: 0,  max: 1,  step: 0.05, default: 1.0  },
+      { key: 'edgeStr',   label: 'Edge Detail',  min: 1,  max: 20, step: 0.5,  default: 8.0  },
+      { key: 'edgeLen',   label: 'Min Length',   min: 2,  max: 30, step: 1,    default: 12.0 },
+      { key: 'density',       label: 'Sparsity',       min: 0,  max: 10, step: 0.5, default: 3.0  },
+      { key: 'densityRadius', label: 'Sparsity Area',  min: 6,  max: 120, step: 2,   default: 24.0 },
+      { key: 'vignette',      label: 'Vignette',       min: 0,  max: 2,  step: 0.1, default: 1.0  }
+    ]
   }
 ]
 

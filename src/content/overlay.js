@@ -9,6 +9,7 @@ import {
 import { CrossHatchBlendFilter } from './crosshatch-blend.js'
 import { DotsFilter } from './dots-filter.js'
 import { CrossStitchFilter } from './crossstitch-filter.js'
+import { BallpointFilter } from './ballpoint-filter.js'
 import { createLuminanceProbe } from './luminance-probe.js'
 
 /**
@@ -69,6 +70,15 @@ function buildFilter(config) {
         crossSize: p.crossSize ?? 14,
         lightStr:  p.lightStr  ?? 1.0,
         vignette:  p.vignette  ?? 1.0
+      })
+    case 'ballpoint':
+      return new BallpointFilter({
+        strength:      p.strength      ?? 1.0,
+        edgeStr:       p.edgeStr       ?? 8.0,
+        edgeLen:       p.edgeLen       ?? 12.0,
+        vignette:      p.vignette      ?? 1.0,
+        density:       p.density       ?? 3.0,
+        densityRadius: p.densityRadius ?? 24.0
       })
     default:
       return null
