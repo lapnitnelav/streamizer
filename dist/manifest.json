@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Streamizer",
+  "version": "0.1.1",
+  "description": "Apply live filters to any video on any page",
+  "action": { "default_title": "Streamizer", "default_popup": "popup.html" },
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [{
+    "matches": ["<all_urls>"],
+    "js": ["content.js"],
+    "run_at": "document_idle",
+    "all_frames": true
+  }],
+  "permissions": ["storage", "activeTab"]
+}
