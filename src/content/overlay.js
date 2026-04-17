@@ -10,6 +10,7 @@ import { CrossHatchBlendFilter } from './crosshatch-blend.js'
 import { DotsFilter } from './dots-filter.js'
 import { CrossStitchFilter } from './crossstitch-filter.js'
 import { BallpointFilter } from './ballpoint-filter.js'
+import { RevealFilter } from './reveal-filter.js'
 import { createLuminanceProbe } from './luminance-probe.js'
 
 /**
@@ -143,13 +144,52 @@ export async function createOverlay(video) {
   sprite.width = app.screen.width
   sprite.height = app.screen.height
   app.stage.addChild(sprite)
+
+  // Background sprite — same texture, no filters, only shown in timelapse mode.
+  // Sits below sprite (index 0) so it covers the live video through any
+  // transparent pixels that filters (e.g. revealFilter) would otherwise expose.
+  const bgSprite = new PIXI.Sprite(texture)
+  bgSprite.width = app.screen.width
+  bgSprite.height = app.screen.height
+  bgSprite.visible = false
+  app.stage.addChildAt(bgSprite, 0) // sprite shifts to index 1
+
   console.log('[Streamizer] overlay ready, canvas appended to body')
 
+  // --- Reveal animation ---
+  const revealFilter = new RevealFilter()
+  let revealSpeed = 0   // progress units per second; 0 = not animating
+
+  // --- Timelapse capture canvases (A/B double-buffer) ---
+  // VideoSource auto-uploads the video element to GPU on every render regardless
+  // of texture.source.update() calls, so we can't freeze it that way.
+  // Instead, we draw frames into plain 2D canvases and swap sprite.texture.
+  //
+  // Two slots so that in reveal mode the OLD frame (bgSprite) and NEW frame
+  // (sprite, with filters + reveal animation) are distinct textures.
+  const capW = video.videoWidth || rect.width || 640
+  const capH = video.videoHeight || rect.height || 360
+  const capCanvas = [document.createElement('canvas'), document.createElement('canvas')]
+  capCanvas.forEach(c => { c.width = capW; c.height = capH })
+  const capCtx = capCanvas.map(c => c.getContext('2d'))
+  let capTex = [null, null]   // PIXI textures, created lazily per slot
+  let capCurrent = 0          // which slot is currently displayed on sprite
+  let timelapseTimer = null
+  let tlRevealDuration = null // null = instant swap; number = reveal over that many seconds
+  let tlRevealDirection = 0
+
   // PIXI 8: use texture.source.update() to push new video frames to GPU each tick
-  app.ticker.add(() => {
+  app.ticker.add((ticker) => {
     texture.source.update()
     sprite.width = app.screen.width
     sprite.height = app.screen.height
+    bgSprite.width = app.screen.width
+    bgSprite.height = app.screen.height
+    if (revealSpeed > 0) {
+      const next = revealFilter.progress + revealSpeed * (ticker.deltaMS / 1000)
+      revealFilter.progress = Math.min(1, next)
+      if (revealFilter.progress >= 1) revealSpeed = 0
+    }
   })
 
   // --- Canvas sync (size + position + fullscreen) ---
@@ -204,7 +244,8 @@ export async function createOverlay(video) {
   function setFilters(filterConfigs) {
     const enabledConfigs = filterConfigs.filter((c) => c.enabled)
     const active = enabledConfigs.map((c) => buildFilter(c)).filter(Boolean)
-    sprite.filters = active.length ? active : []
+    // Always append revealFilter last so it clips the composed output
+    sprite.filters = active.length ? [...active, revealFilter] : []
 
     // Collect all active filter instances that support adaptive luminance range
     adaptiveFilters = active.filter((f) => 'lumMin' in f)
@@ -236,7 +277,54 @@ export async function createOverlay(video) {
     app.renderer.background.alpha = v ? 1 : 0
   }
 
+  function captureFrame() {
+    const next = 1 - capCurrent
+    capCtx[next].drawImage(video, 0, 0, capW, capH)
+    if (!capTex[next]) {
+      capTex[next] = PIXI.Texture.from(capCanvas[next])
+    } else {
+      capTex[next].source.update()
+    }
+
+    if (tlRevealDuration !== null && capTex[capCurrent] !== null) {
+      // Cross-fade: old frame stays on bgSprite, new frame revealed on top via sprite
+      bgSprite.texture = capTex[capCurrent]
+      bgSprite.visible = true
+      sprite.texture = capTex[next]
+      animateReveal(tlRevealDuration, tlRevealDirection)
+    } else {
+      // Instant swap — both sprites show the new frame
+      sprite.texture = capTex[next]
+      bgSprite.texture = capTex[next]
+    }
+
+    capCurrent = next
+  }
+
+  function setTimelapseReveal(duration, direction) {
+    tlRevealDuration  = duration ?? null   // null = instant swap
+    tlRevealDirection = direction ?? 0
+  }
+
+  function setTimelapse(sec) {
+    if (timelapseTimer !== null) {
+      clearInterval(timelapseTimer)
+      timelapseTimer = null
+    }
+    if (sec === null) {
+      sprite.texture = texture
+      bgSprite.texture = texture
+      bgSprite.visible = false
+      capCurrent = 0  // reset buffer index for next activation
+      return
+    }
+    captureFrame()  // freeze on current frame immediately
+    timelapseTimer = setInterval(captureFrame, sec * 1000)
+  }
+
   function destroy() {
+    if (timelapseTimer !== null) { clearInterval(timelapseTimer); timelapseTimer = null }
+    capTex.forEach((t, i) => { if (t) { t.destroy(); capTex[i] = null } })
     if (lumProbe) { lumProbe.destroy(); lumProbe = null }
     resizeObserver.disconnect()
     window.removeEventListener('scroll', syncCanvas)
@@ -246,5 +334,16 @@ export async function createOverlay(video) {
     app.destroy(true)
   }
 
-  return { setFilters, setVisible, setBlackBg, destroy }
+  function animateReveal(durationSec, direction = 0) {
+    revealFilter.progress = 0
+    revealFilter.direction = direction
+    revealSpeed = 1 / Math.max(durationSec, 0.1)
+  }
+
+  function resetReveal() {
+    revealSpeed = 0
+    revealFilter.progress = 1
+  }
+
+  return { setFilters, setVisible, setBlackBg, animateReveal, resetReveal, setTimelapse, setTimelapseReveal, destroy }
 }

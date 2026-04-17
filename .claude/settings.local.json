@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm run build)",
+      "Bash(wsl -e bash -c \"cd /mnt/d/CLAUDORAMA/streamizer && npm run build 2>&1\")"
+    ]
+  }
+}

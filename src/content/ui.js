@@ -237,8 +237,11 @@ function buildParamRows(item, onParamChange, idSuffix) {
  * onChange(filterConfigs) — called whenever filters change.
  * onExcludeChange(excluded) — called when domain exclusion changes.
  * onBlackBgChange(blackBg) — called when gray background changes.
+ * onReveal(durationSec | null, direction) — null = reset, number = animate reveal over that many seconds.
+ * onTimelapse(sec | null) — null = off, number = refresh interval in seconds.
+ * onTimelapseReveal(duration | null, direction) — null = instant swap; number = reveal animation duration.
  */
-export async function createUI(onChange, onExcludeChange, onBlackBgChange) {
+export async function createUI(onChange, onExcludeChange, onBlackBgChange, onReveal, onTimelapse, onTimelapseReveal) {
   // ── State ────────────────────────────────────────────────────────────────
   let items = FILTER_DEFS.map((def) => ({
     def,
@@ -476,6 +479,144 @@ export async function createUI(onChange, onExcludeChange, onBlackBgChange) {
   saveRecipeRow.appendChild(saveRecipeGlobalLabel)
   saveRecipeRow.appendChild(saveRecipeBtn)
   filtersFooter.appendChild(saveRecipeRow)
+
+  // Draw / reveal animation row
+  const drawRow = document.createElement('div')
+  drawRow.className = 'draw-row'
+
+  const drawDirSelect = document.createElement('select')
+  drawDirSelect.className = 'draw-dir-select'
+  const DRAW_DIRS = [
+    { value: 0, label: 'L → R' },
+    { value: 1, label: 'R → L' },
+    { value: 2, label: 'B → T' },
+    { value: 3, label: 'T → B' }
+  ]
+  DRAW_DIRS.forEach(({ value, label }) => {
+    const opt = document.createElement('option')
+    opt.value = value
+    opt.textContent = label
+    drawDirSelect.appendChild(opt)
+  })
+
+  const drawBtn = document.createElement('button')
+  drawBtn.className = 'draw-btn'
+  drawBtn.textContent = '▶ Draw'
+  drawBtn.title = 'Animate reveal'
+
+  const drawResetBtn = document.createElement('button')
+  drawResetBtn.className = 'draw-reset-btn'
+  drawResetBtn.textContent = '↺'
+  drawResetBtn.title = 'Reset reveal (show fully)'
+
+  const drawSpeedLabel = document.createElement('label')
+  drawSpeedLabel.className = 'draw-speed-label'
+  drawSpeedLabel.textContent = 'Speed'
+
+  const drawSpeedInput = document.createElement('input')
+  drawSpeedInput.type = 'range'
+  drawSpeedInput.className = 'draw-speed-slider'
+  drawSpeedInput.min = '1'
+  drawSpeedInput.max = '30'
+  drawSpeedInput.step = '1'
+  drawSpeedInput.value = '10'
+
+  const drawSpeedValue = document.createElement('span')
+  drawSpeedValue.className = 'draw-speed-value'
+  drawSpeedValue.textContent = '10s'
+
+  drawSpeedInput.addEventListener('input', () => {
+    drawSpeedValue.textContent = drawSpeedInput.value + 's'
+  })
+
+  drawBtn.addEventListener('click', () => {
+    onReveal?.(Number(drawSpeedInput.value), Number(drawDirSelect.value))
+  })
+
+  drawResetBtn.addEventListener('click', () => {
+    onReveal?.(null)
+  })
+
+  drawRow.appendChild(drawDirSelect)
+  drawRow.appendChild(drawBtn)
+  drawRow.appendChild(drawResetBtn)
+  drawRow.appendChild(drawSpeedLabel)
+  drawRow.appendChild(drawSpeedInput)
+  drawRow.appendChild(drawSpeedValue)
+  filtersFooter.appendChild(drawRow)
+
+  // Timelapse row
+  const timelapseRow = document.createElement('div')
+  timelapseRow.className = 'timelapse-row'
+
+  const timelapseCheck = document.createElement('input')
+  timelapseCheck.type = 'checkbox'
+  timelapseCheck.className = 'timelapse-check'
+
+  const timeLbl = document.createElement('span')
+  timeLbl.className = 'timelapse-label'
+  timeLbl.textContent = 'Timelapse every'
+
+  const timelapseSlider = document.createElement('input')
+  timelapseSlider.type = 'range'
+  timelapseSlider.className = 'timelapse-slider'
+  timelapseSlider.min = '0.5'
+  timelapseSlider.max = '30'
+  timelapseSlider.step = '0.5'
+  timelapseSlider.value = '2'
+  timelapseSlider.disabled = true
+
+  const timelapseValue = document.createElement('span')
+  timelapseValue.className = 'timelapse-value'
+  timelapseValue.textContent = '2.0s'
+
+  // "Reveal" toggle — when checked, each timelapse update animates the
+  // transition from the old still to the new one using the draw direction + speed.
+  const tlRevealCheck = document.createElement('input')
+  tlRevealCheck.type = 'checkbox'
+  tlRevealCheck.className = 'timelapse-reveal-check'
+  tlRevealCheck.disabled = true
+
+  const tlRevealLbl = document.createElement('label')
+  tlRevealLbl.className = 'timelapse-reveal-label'
+  tlRevealLbl.textContent = 'Reveal'
+
+  function syncReveal() {
+    if (tlRevealCheck.checked) {
+      onTimelapseReveal?.(Number(drawSpeedInput.value), Number(drawDirSelect.value))
+    } else {
+      onTimelapseReveal?.(null, 0)
+    }
+  }
+
+  timelapseCheck.addEventListener('change', () => {
+    timelapseSlider.disabled = !timelapseCheck.checked
+    tlRevealCheck.disabled  = !timelapseCheck.checked
+    onTimelapse?.(timelapseCheck.checked ? Number(timelapseSlider.value) : null)
+    if (!timelapseCheck.checked) onTimelapseReveal?.(null, 0)
+  })
+  timelapseSlider.addEventListener('input', () => {
+    const val = Number(timelapseSlider.value)
+    timelapseValue.textContent = val.toFixed(1) + 's'
+    if (timelapseCheck.checked) onTimelapse?.(val)
+  })
+  tlRevealCheck.addEventListener('change', syncReveal)
+
+  // When draw controls change, keep timelapse reveal settings in sync
+  drawSpeedInput.addEventListener('input', () => {
+    if (tlRevealCheck.checked) onTimelapseReveal?.(Number(drawSpeedInput.value), Number(drawDirSelect.value))
+  })
+  drawDirSelect.addEventListener('change', () => {
+    if (tlRevealCheck.checked) onTimelapseReveal?.(Number(drawSpeedInput.value), Number(drawDirSelect.value))
+  })
+
+  timelapseRow.appendChild(timelapseCheck)
+  timelapseRow.appendChild(timeLbl)
+  timelapseRow.appendChild(timelapseSlider)
+  timelapseRow.appendChild(timelapseValue)
+  timelapseRow.appendChild(tlRevealCheck)
+  timelapseRow.appendChild(tlRevealLbl)
+  filtersFooter.appendChild(timelapseRow)
 
   // Gray background toggle
   const blackBgRow = document.createElement('label')

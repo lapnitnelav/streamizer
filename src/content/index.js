@@ -31,6 +31,16 @@ detectVideos(async (video) => {
       },
       (blackBg) => {
         overlayInstance.setBlackBg(blackBg)
+      },
+      (durationSec, direction) => {
+        if (durationSec === null) overlayInstance.resetReveal()
+        else overlayInstance.animateReveal(durationSec, direction)
+      },
+      (sec) => {
+        overlayInstance.setTimelapse(sec)
+      },
+      (duration, direction) => {
+        overlayInstance.setTimelapseReveal(duration, direction)
       }
     )
 
