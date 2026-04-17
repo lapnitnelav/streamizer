@@ -15,13 +15,27 @@ Streamizer detects video elements on the current page and overlays a PixiJS canv
 
 ## Example
 
-**Original**
+**L.A. Port Original**
 
 ![Original](example_img/la_port_orig.png)
 
-**Cross-hatch + Cross-stitch**
+**L.A. Port Cross-hatch + Cross-stitch**
 
 ![Filtered](example_img/la_port_xhatch-xstitch.png)
+
+---
+
+**Ouistreham — Original**
+
+![Original](example_img/ouistreham_orig.png)
+
+**Ouistreham — Cross-hatch + Cross-stitch**
+
+![Cross-hatch + Cross-stitch](example_img/ouistreham_xhatch-xstitch.png)
+
+**Ouistreham — Ballpoint pen**
+
+![Ballpoint pen](example_img/ouistreham_ballpen.png)
 
 ## Filters
 
